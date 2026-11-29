@@ -9,20 +9,37 @@ const KINDS: [Kind, string][] = [['degree', '계이름'], ['interval', '음정']
 const SLIDERS: ['think' | 'rest', string, number, number][] = [['think', '생각할 시간', 1, 10], ['rest', '다음 문제까지 쉬는 시간', 0, 5]];
 
 // ── 재생기. 화면(React)과 따로 살아 있어야 화면이 꺼져도 다음 덩어리로 넘어간다. ──
+// 재생기를 둘 두고 번갈아 쓴다. 지금 것이 끝나기 직전에 다른 쪽을 먼저 틀어서,
+// "아무것도 재생하지 않는 순간"이 없게 한다. 그 순간이 있으면 화면 꺼진 폰이 탭을 재운다.
 type Made = { url: string; marks: number[] };
-const audio = new Audio();
-audio.controls = true;
+const players = [new Audio(), new Audio()];
+let cur = 0;
+const A = () => players[cur];
+players.forEach((a, i) => { a.controls = true; a.hidden = i !== cur; });
+
 let settings = loadSettings();
 let assets: Promise<Assets> | undefined;
 let next: Promise<Made> | undefined; // 미리 구워 둔 다음 덩어리
 let marks: number[] = [];
 let count = 0; // 지금까지 튼 덩어리 수
-let stale = false; // 설정이 바뀌어서 지금 덩어리를 버려야 함
+let stale = false; // 지금 덩어리를 버리고 새로 구워야 함(설정 변경, 넘기기 실패)
 let ticket = 0;
 let notify = () => {};
 let busy = false;
 let error = '';
-const log: string[] = [];
+let restart: ReturnType<typeof setTimeout> | undefined;
+const HANDOFF = 0.6; // 끝나기 몇 초 전에 다음 것을 트는가. 덩어리 끝은 1초 넘게 무음이라 겹쳐도 안 들린다.
+
+// 무슨 일이 언제 있었는지. 폰에 저장되므로 탭이 죽었다 살아나도 남는다.
+const log: string[] = (() => { try { return JSON.parse(localStorage.getItem('log') || '[]'); } catch { return []; } })();
+function diag(msg: string) {
+  log.unshift(`${new Date().toTimeString().slice(0, 8)}  ${msg}`);
+  log.length = Math.min(log.length, 200);
+  try { localStorage.setItem('log', JSON.stringify(log)); } catch { /* 저장 못 해도 연습은 된다 */ }
+  notify();
+}
+const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+const text = (e: unknown) => (e instanceof Error ? `${e.name}: ${e.message}` : String(e));
 
 function loadSettings(): Settings {
   try {
@@ -34,9 +51,17 @@ function loadSettings(): Settings {
 }
 
 async function make(): Promise<Made> {
-  const a = await (assets ??= loadAssets().catch(e => { assets = undefined; throw e; }));
-  const c = makeChunk(settings, id => a.index[id][1]);
-  return { url: URL.createObjectURL(await renderChunk(c, a)), marks: c.marks };
+  const t0 = performance.now();
+  try {
+    const a = await (assets ??= loadAssets().catch(e => { assets = undefined; throw e; }));
+    const c = makeChunk(settings, id => a.index[id][1]);
+    const url = URL.createObjectURL(await renderChunk(c, a));
+    diag(`굽기 끝: ${((performance.now() - t0) / 1000).toFixed(1)}초 걸림, 길이 ${clock(c.duration)}`);
+    return { url, marks: c.marks };
+  } catch (e) {
+    diag(`굽기 실패: ${text(e)}`);
+    throw e;
+  }
 }
 const drop = (p?: Promise<Made>) => p?.then(m => URL.revokeObjectURL(m.url), () => {});
 
@@ -44,25 +69,31 @@ const drop = (p?: Promise<Made>) => p?.then(m => URL.revokeObjectURL(m.url), () 
 async function advance(fresh = false) {
   const mine = ++ticket;
   busy = true; error = ''; notify();
+  let m: Made | undefined;
   try {
     if (fresh) { drop(next); next = undefined; }
-    const m = await (next ?? make());
+    m = await (next ?? make());
     if (mine !== ticket) return; // 기다리는 사이 더 새로운 요청이 들어옴
-    const old = audio.src;
-    audio.src = m.url;
-    marks = m.marks;
-    stale = false;
+    const old = A(), nu = players[1 - cur];
+    nu.src = m.url;
     next = make();
     next.catch(() => {}); // 실패는 다음 advance 에서 다시 만나 화면에 뜬다
-    await audio.play();
-    if (old.startsWith('blob:')) URL.revokeObjectURL(old);
+    await nu.play(); // 새것을 먼저 틀고
+    cur = 1 - cur;
+    marks = m.marks;
+    stale = false;
     count++;
-    log.unshift(`${new Date().toLocaleTimeString('ko-KR', { hour12: false })}  덩어리 ${count} 시작`);
-    log.length = Math.min(log.length, 6);
+    old.pause(); // 그다음에 앞의 것을 내린다
+    if (old.src.startsWith('blob:')) URL.revokeObjectURL(old.src);
+    old.hidden = true;
+    nu.hidden = false;
+    diag(`덩어리 ${count} 시작`);
     if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: '청음 연습', artist: `덩어리 ${count}` });
   } catch (e) {
-    next = undefined;
-    if (mine === ticket) error = String(e instanceof Error ? e.message : e);
+    diag(`재생 실패: ${text(e)}`);
+    if (m) URL.revokeObjectURL(m.url);
+    stale = true; // 다음에 ▶ 를 누르면 새로 구워서 시작
+    if (mine === ticket) error = text(e);
   } finally {
     if (mine === ticket) { busy = false; notify(); }
   }
@@ -71,19 +102,19 @@ async function advance(fresh = false) {
 function toggle() {
   if (busy) return;
   if (!count || stale) advance(true);
-  else if (audio.paused) audio.play();
-  else audio.pause();
+  else if (A().paused) A().play();
+  else A().pause();
 }
 
 /** 앞(+1): 다음 문제로. 뒤(-1): 이 문제 처음으로, 막 시작했으면 앞 문제로. */
 function skip(dir: 1 | -1) {
-  const t = audio.currentTime;
+  const t = A().currentTime;
   if (dir > 0) {
     const m = marks.find(m => m > t + 0.1);
     if (m === undefined) advance();
-    else audio.currentTime = m;
+    else A().currentTime = m;
   } else {
-    audio.currentTime = [...marks].reverse().find(m => m < t - 1.5) ?? 0;
+    A().currentTime = [...marks].reverse().find(m => m < t - 1.5) ?? 0;
   }
 }
 
@@ -94,25 +125,32 @@ function setSettings(s: Settings) {
   notify();
   // 슬라이더를 끄는 동안 매번 굽지 않도록 손을 뗀 뒤 한 번만 갈아탄다
   clearTimeout(restart);
-  restart = setTimeout(() => { if (count && stale && !audio.paused) advance(true); }, 500);
+  restart = setTimeout(() => { if (count && stale && !A().paused) advance(true); }, 500);
 }
-let restart: ReturnType<typeof setTimeout> | undefined;
 
-audio.onended = () => advance();
-audio.onplay = audio.onpause = () => notify();
+players.forEach(a => {
+  a.onplay = () => notify();
+  a.onpause = () => { if (a === A() && !a.ended) diag(`멈춤: ${clock(a.currentTime)} 지점`); notify(); };
+  a.ontimeupdate = () => { if (a === A() && !busy && a.duration - a.currentTime < HANDOFF) advance(); };
+  a.onended = () => { if (a === A()) { diag('끝까지 감: 다음 것을 미리 못 틀었음'); if (!busy) advance(); } };
+});
+document.addEventListener('visibilitychange', () => diag(document.hidden ? '화면 꺼짐' : '화면 켜짐'));
+document.addEventListener('freeze', () => diag('탭 얼림'));
+document.addEventListener('resume', () => diag('탭 풀림'));
 if ('mediaSession' in navigator) {
   // 차 핸들·블루투스의 다음 곡/이전 곡 버튼
   navigator.mediaSession.setActionHandler('nexttrack', () => skip(1));
   navigator.mediaSession.setActionHandler('previoustrack', () => skip(-1));
   navigator.mediaSession.setActionHandler('play', () => toggle());
-  navigator.mediaSession.setActionHandler('pause', () => audio.pause());
+  navigator.mediaSession.setActionHandler('pause', () => A().pause());
 }
+diag('페이지 열림');
 
 // ── 화면 ──
 function App() {
   const [, redraw] = useState(0);
   useEffect(() => { notify = () => redraw(x => x + 1); return () => { notify = () => {}; }; }, []);
-  const playing = count > 0 && !audio.paused;
+  const playing = count > 0 && !A().paused;
 
   return <main><section className="card">
     <header><div><p className="eyebrow">EAR TRAINING · HANDS FREE</p><h1>청음 연습</h1></div></header>
@@ -123,7 +161,7 @@ function App() {
       <button onClick={() => skip(-1)} disabled={!count}>⏮ 다시 듣기</button>
       <button onClick={() => skip(1)} disabled={!count}>건너뛰기 ⏭</button>
     </div>
-    <div ref={el => { el?.append(audio); }} className="bar" />
+    <div ref={el => { if (el && !el.childElementCount) el.append(...players); }} className="bar" />
     {error && <p className="error">{error}</p>}
 
     <h2>낼 문제</h2>
@@ -141,7 +179,8 @@ function App() {
     </label>)}
 
     <p className="hint">핸들의 다음 곡 = 건너뛰기, 이전 곡 = 다시 듣기</p>
-    <ol className="log">{log.map(l => <li key={l}>{l}</li>)}</ol>
+    <h2>기록 (위가 최신)</h2>
+    <ol className="log">{log.map((l, i) => <li key={i}>{l}</li>)}</ol>
   </section></main>;
 }
 createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>);
