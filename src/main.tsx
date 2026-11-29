@@ -6,7 +6,20 @@ import { DEFAULTS, makeChunk, type Kind, type Settings } from './gen';
 import { loadAssets, renderChunk, type Assets } from './render';
 
 const KINDS: [Kind, string][] = [['degree', '계이름'], ['interval', '음정'], ['chord', '코드'], ['melody', '선율']];
-const SLIDERS: ['think' | 'rest', string, number, number][] = [['think', '생각할 시간', 1, 10], ['rest', '다음 문제까지 쉬는 시간', 0, 5]];
+// 조절 손잡이. 한 줄 = 슬라이더 하나: [설정 이름, 화면 글자, 최소, 최대, 간격, 값 표시]
+type Num = Exclude<keyof Settings, 'kinds'>;
+type Slider = [Num, string, number, number, number, (v: number) => string];
+const sec = (v: number) => `${v}초`;
+const MAIN: Slider[] = [
+  ['think', '생각할 시간', 1, 10, 0.5, sec],
+  ['rest', '다음 문제까지 쉬는 시간', 0, 5, 0.5, sec],
+];
+const MORE: Slider[] = [
+  ['melodyNote', '선율 음 하나 길이 (짧을수록 빠름)', 0.25, 1.2, 0.05, sec],
+  ['melodyLen', '선율 음 개수', 2, 8, 1, v => `${v}개`],
+  ['perRound', '한 조에서 낼 문제 수', 2, 12, 1, v => `${v}개`],
+  ['piano', '피아노 크기 (목소리 대비)', 0.1, 1, 0.05, v => `${Math.round(v * 100)}%`],
+];
 
 // ── 재생기. 화면(React)과 따로 살아 있어야 화면이 꺼져도 다음 덩어리로 넘어간다. ──
 // 재생기를 둘 두고 번갈아 쓴다. 지금 것이 끝나기 직전에 다른 쪽을 먼저 틀어서,
@@ -44,7 +57,7 @@ const text = (e: unknown) => (e instanceof Error ? `${e.name}: ${e.message}` : S
 function loadSettings(): Settings {
   try {
     const s = JSON.parse(localStorage.getItem('settings') || '{}');
-    return { kinds: { ...DEFAULTS.kinds, ...s.kinds }, think: s.think ?? DEFAULTS.think, rest: s.rest ?? DEFAULTS.rest };
+    return { ...DEFAULTS, ...s, kinds: { ...DEFAULTS.kinds, ...s.kinds } };
   } catch {
     return DEFAULTS;
   }
@@ -55,7 +68,7 @@ async function make(): Promise<Made> {
   try {
     const a = await (assets ??= loadAssets().catch(e => { assets = undefined; throw e; }));
     const c = makeChunk(settings, id => a.index[id][1]);
-    const url = URL.createObjectURL(await renderChunk(c, a));
+    const url = URL.createObjectURL(await renderChunk(c, a, settings.piano));
     diag(`굽기 끝: ${((performance.now() - t0) / 1000).toFixed(1)}초 걸림, 길이 ${clock(c.duration)}`);
     return { url, marks: c.marks };
   } catch (e) {
@@ -147,6 +160,12 @@ if ('mediaSession' in navigator) {
 diag('페이지 열림');
 
 // ── 화면 ──
+const slider = ([key, name, min, max, step, show]: Slider) => <label key={key} className="slider">
+  <h2>{name} <b>{show(settings[key])}</b></h2>
+  <input type="range" min={min} max={max} step={step} value={settings[key]}
+    onChange={e => setSettings({ ...settings, [key]: +e.target.value })} />
+</label>;
+
 function App() {
   const [, redraw] = useState(0);
   useEffect(() => { notify = () => redraw(x => x + 1); return () => { notify = () => {}; }; }, []);
@@ -172,11 +191,8 @@ function App() {
           if (Object.values(kinds).some(Boolean)) setSettings({ ...settings, kinds }); // 마지막 하나는 못 끈다
         }}>{name}</button>)}
     </div>
-    {SLIDERS.map(([key, name, min, max]) => <label key={key} className="slider">
-      <h2>{name} <b>{settings[key]}초</b></h2>
-      <input type="range" min={min} max={max} step={0.5} value={settings[key]}
-        onChange={e => setSettings({ ...settings, [key]: +e.target.value })} />
-    </label>)}
+    {MAIN.map(slider)}
+    <details><summary>세부 설정</summary>{MORE.map(slider)}</details>
 
     <p className="hint">핸들의 다음 곡 = 건너뛰기, 이전 곡 = 다시 듣기</p>
     <h2>기록 (위가 최신)</h2>

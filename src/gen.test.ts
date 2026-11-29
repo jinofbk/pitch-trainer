@@ -9,12 +9,14 @@ const LO = 36, HI = 84, SLOT = 3; // tools/make_assets.py 와 같은 값
 for (const only of ['degree', 'interval', 'chord', 'melody', 'all'] as const) {
   const kinds = Object.fromEntries(['degree', 'interval', 'chord', 'melody'].map(k => [k, only === 'all' || only === k])) as Record<Kind, boolean>;
   for (let run = 0; run < 200; run++) {
-    const c = makeChunk({ kinds, think: 1 + (run % 10), rest: run % 6 }, id => {
+    // 슬라이더 양 끝을 골고루 섞는다
+    const s = { kinds, think: 1 + (run % 10), rest: run % 6, perRound: 2 + (run % 11), melodyLen: 2 + (run % 7), melodyNote: 0.25 + (run % 5) * 0.2375, piano: 0.5 };
+    const c = makeChunk(s, id => {
       assert.ok(index[id], `${only}: 음성에 없는 낱말 ${id}`);
       return index[id][1];
     });
-    assert.ok(c.duration >= 240 && c.duration < 480, `${only}: 길이 ${c.duration}`);
-    assert.ok(c.marks.length >= 6 && c.marks.every((m, i) => i === 0 || m > c.marks[i - 1]), `${only}: 문제 시각이 뒤섞임`);
+    assert.ok(c.duration >= 240 && c.duration < 340, `${only}: 길이 ${c.duration}`);
+    assert.ok(c.marks.length >= 2 &&c.marks.every((m, i) => i === 0 || m > c.marks[i - 1]), `${only}: 문제 시각이 뒤섞임`);
     for (const e of c.events) {
       assert.ok(e.t >= 0 && e.t < c.duration, `${only}: 시각 ${e.t}`);
       if ('midi' in e) {

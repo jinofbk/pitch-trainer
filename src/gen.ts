@@ -1,12 +1,22 @@
 // 문제 만들기. 소리는 내지 않고 "언제 무슨 음, 언제 무슨 말"의 목록만 만든다.
 
 export type Kind = 'degree' | 'interval' | 'chord' | 'melody';
-/** think = 문제를 듣고 답을 떠올릴 시간, rest = 정답을 다시 들려준 뒤 다음 문제까지 쉬는 시간(초) */
-export type Settings = { kinds: Record<Kind, boolean>; think: number; rest: number };
+export type Settings = {
+  kinds: Record<Kind, boolean>;
+  think: number; // 문제를 듣고 답을 떠올릴 시간(초)
+  rest: number; // 정답을 다시 들려준 뒤 다음 문제까지 쉬는 시간(초)
+  perRound: number; // 한 라운드(같은 종류, 같은 조)의 문제 수
+  melodyLen: number; // 선율 한 문제의 음 개수
+  melodyNote: number; // 선율의 음 하나 길이(초). 작을수록 빠르다
+  piano: number; // 목소리 대비 피아노 크기(0–1). 굽는 쪽(render.ts)에서 쓴다
+};
 export type Ev = { t: number; midi: number; dur: number } | { t: number; voice: string };
 export type Chunk = { events: Ev[]; marks: number[]; duration: number };
 
-export const DEFAULTS: Settings = { kinds: { degree: true, interval: true, chord: true, melody: true }, think: 3, rest: 1.5 };
+export const DEFAULTS: Settings = {
+  kinds: { degree: true, interval: true, chord: true, melody: true },
+  think: 3, rest: 1.5, perRound: 6, melodyLen: 4, melodyNote: 0.6, piano: 0.5,
+};
 
 const SOLFEGE = ['do', 're', 'mi', 'fa', 'sol', 'la', 'ti'];
 const MAJOR = [0, 2, 4, 5, 7, 9, 11];
@@ -16,10 +26,10 @@ const CHORDS: Record<string, number[]> = {
 };
 // I - IV - V - I. 숫자는 으뜸음에서 잰 반음 수, 첫 음이 베이스.
 const CADENCE = [[-12, 0, 4, 7], [-7, 0, 5, 9], [-5, -1, 2, 7], [-12, 0, 4, 7]];
-const PER_ROUND = 6;
 
 /**
- * target 초를 넘길 때까지 라운드를 이어 붙인다. 라운드 하나 = 종류 하나 + 조 하나 + 문제 PER_ROUND 개.
+ * target 초를 넘길 때까지 라운드를 이어 붙인다. 라운드 하나 = 종류 하나 + 조 하나 + 문제 perRound 개.
+ * 설정이 느긋해서 라운드가 아주 길면 target 을 30초 넘긴 데서 라운드를 끊는다(덩어리가 메모리를 먹으므로).
  * marks 는 각 문제가 시작하는 시각(건너뛰기·다시 듣기용).
  */
 export function makeChunk(s: Settings, voiceDur: (id: string) => number, target = 240, rnd = Math.random): Chunk {
@@ -48,7 +58,7 @@ export function makeChunk(s: Settings, voiceDur: (id: string) => number, target 
       t += 0.5;
     }
 
-    for (let q = 0; q < PER_ROUND; q++) {
+    for (let q = 0; q < s.perRound && t < target + 30; q++) {
       marks.push(t);
       if (kind === 'degree') {
         // 음 하나 → 생각 → "솔" → 같은 음 한 번 더
@@ -78,15 +88,15 @@ export function makeChunk(s: Settings, voiceDur: (id: string) => number, target 
         ns.forEach(m => note(m, 1.2)); t += 1.8;
       } else {
         // 선율 → 따라 부를 시간 → "미 파 솔" → 선율 한 번 더. 숫자는 음계 안 자리(0 = 도, 7 = 높은 도).
-        const len = 3 + int(3);
+        const len = s.melodyLen, step = s.melodyNote;
         let i = pick([0, 2, 4]);
         const ds = [i];
         while (ds.length < len) {
           i = Math.min(9, Math.max(0, i + pick([-2, -1, -1, 1, 1, 2])));
           ds.push(i);
         }
-        const play = () => ds.forEach(d => { note(tonic + MAJOR[d % 7] + 12 * Math.floor(d / 7), 0.6); t += 0.6; });
-        play(); t += s.think + len * 0.6;
+        const play = () => ds.forEach(d => { note(tonic + MAJOR[d % 7] + 12 * Math.floor(d / 7), step); t += step; });
+        play(); t += s.think + len * step;
         ds.forEach(d => say(SOLFEGE[d % 7])); t += 0.3;
         play(); t += 0.8;
       }

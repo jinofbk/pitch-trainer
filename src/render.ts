@@ -3,7 +3,7 @@ import type { Chunk } from './gen';
 
 const SR = 32000;
 const LO = 36, SLOT = 3; // tools/make_assets.py 와 같은 값
-const NOTE_GAIN = 0.5, RELEASE = 0.3;
+const RELEASE = 0.3;
 
 export type Assets = { piano: AudioBuffer; voice: AudioBuffer; index: Record<string, [number, number]> };
 
@@ -19,7 +19,8 @@ export async function loadAssets(): Promise<Assets> {
   return { piano, voice, index };
 }
 
-export async function renderChunk(c: Chunk, a: Assets): Promise<Blob> {
+/** piano = 목소리(1) 대비 피아노 음 하나의 크기. 전체 크기는 끝에서 다시 맞추므로 둘의 비율만 바뀐다. */
+export async function renderChunk(c: Chunk, a: Assets, piano: number): Promise<Blob> {
   const ctx = new OfflineAudioContext(1, Math.ceil(c.duration * SR), SR);
   for (const e of c.events) {
     const src = ctx.createBufferSource();
@@ -30,8 +31,8 @@ export async function renderChunk(c: Chunk, a: Assets): Promise<Blob> {
       src.start(e.t, off, dur);
     } else {
       const g = ctx.createGain();
-      g.gain.setValueAtTime(NOTE_GAIN, 0);
-      g.gain.setValueAtTime(NOTE_GAIN, e.t + e.dur);
+      g.gain.setValueAtTime(piano, 0);
+      g.gain.setValueAtTime(piano, e.t + e.dur);
       g.gain.linearRampToValueAtTime(0, e.t + e.dur + RELEASE);
       src.buffer = a.piano;
       src.connect(g).connect(ctx.destination);

@@ -12,6 +12,9 @@ button:disabled{opacity:.5;cursor:default;transform:none}
 .slider h2{display:flex;justify-content:space-between}
 .slider b{color:#3264d8}
 .slider input{width:100%;height:36px;accent-color:#3264d8}
+details{margin-top:26px}
+summary{min-height:44px;display:flex;align-items:center;font-size:14px;font-weight:700;color:#3264d8;cursor:pointer}
+details .slider:first-of-type h2{margin-top:8px}
 .error{color:#c0392b;font-weight:700;margin:14px 0 0}
 .hint{color:#75839a;font-size:13px;margin:26px 0 0}
 .log{list-style:none;padding:0;margin:0;max-height:260px;overflow:auto;color:#75839a;font-size:13px;font-variant-numeric:tabular-nums}
