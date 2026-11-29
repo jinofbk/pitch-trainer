@@ -1,22 +1,147 @@
-import { StrictMode, useState } from 'react';
+/// <reference types="vite/client" />
+import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './style.css';
-const N=['도','레','미','파','솔','라','시'], F=[261.63,293.66,329.63,349.23,392,440,493.88], S=['메이저','내추럴 마이너','하모닉 마이너'];
-type Mode='identify'|'sing'|'scale'|'sequence';
-function App(){
- const [mode,setMode]=useState<Mode>('identify'),[target,setTarget]=useState(5),[scale,setScale]=useState(0),[answer,setAnswer]=useState(''),[continuous,setContinuous]=useState(true),[score,setScore]=useState(0),[streak,setStreak]=useState(0),[status,setStatus]=useState('음성 대기 중'),[seq,setSeq]=useState<number[]>([]),[seqAns,setSeqAns]=useState<number[]>([]);
- const next=()=>{setTarget(Math.floor(Math.random()*7));setScale(Math.floor(Math.random()*3));setSeq(Array.from({length:4},()=>Math.floor(Math.random()*7)));setSeqAns([]);setAnswer('');setStatus('음성 대기 중')};
- const tone=(frequency:number,duration=1.2)=>{const c=new AudioContext(),o=c.createOscillator(),g=c.createGain();o.type='triangle';o.frequency.value=frequency;g.gain.setValueAtTime(.45,c.currentTime);g.gain.exponentialRampToValueAtTime(.001,c.currentTime+duration);o.connect(g).connect(c.destination);o.start();o.stop(c.currentTime+duration+.1)};
- const play=()=>tone(F[target]); const playScale=()=>[0,2,4,5,7,9,11,12].forEach((x,i)=>setTimeout(()=>tone(F[target]*2**(x/12),.7),i*450)); const playSeq=()=>seq.forEach((n,i)=>setTimeout(()=>tone(F[n],.65),i*750));
- const finish=(ok:boolean,msg:string)=>{setAnswer(msg);setScore(x=>x+(ok?1:0));setStreak(x=>ok?x+1:0);if(ok&&continuous)setTimeout(()=>{const n=Math.floor(Math.random()*7);setTarget(n);setScale(Math.floor(Math.random()*3));setSeq(Array.from({length:4},()=>Math.floor(Math.random()*7)));setSeqAns([]);setAnswer('');setStatus('음성 대기 중');setTimeout(()=>tone(F[n]),180)},1100)};
- const choose=(n:number)=>finish(n===target,n===target?'정답입니다!':`정답은 ${N[target]}`);
- const voice=()=>{const R=(window as any).SpeechRecognition||(window as any).webkitSpeechRecognition;if(!R){setStatus('Chrome에서 음성 인식을 지원합니다');return}const r=new R();r.lang='ko-KR';r.interimResults=false;setStatus('듣는 중…');r.onresult=(e:any)=>{const t=e.results[0][0].transcript.replace(/\s/g,'');const a=[['도','c','씨'],['레','d','디'],['미','e','이'],['파','f','에프'],['솔','소','g'],['라','a','에이'],['시','b','비']];const n=a.findIndex(x=>x.some(y=>t.includes(y)));n<0?setStatus('음 이름을 인식하지 못했어요'):choose(n)};r.onerror=()=>setStatus('다시 말해 주세요');r.start()};
- const chooseScale=(n:number)=>finish(n===scale,n===scale?'정답입니다!':`정답은 ${S[scale]}`);
- const chooseSeq=(n:number)=>{const a=[...seqAns,n];setSeqAns(a);if(a.length===seq.length)finish(a.every((v,i)=>v===seq[i]),a.every((v,i)=>v===seq[i])?'정답입니다!':'순서가 달라요')};
- return <main><section className="card"><header><div><p className="eyebrow">DAILY PITCH · HANDS FREE</p><h1>음정 연습</h1></div><div className="stats">정답 {score}<br/>연속 {streak}</div></header><label className="continuous"><input type="checkbox" checked={continuous} onChange={e=>setContinuous(e.target.checked)}/><b>연속모드</b><span>판정 후 자동 진행</span></label><nav>{([['identify','음 맞히기'],['sing','따라 부르기'],['scale','스케일'],['sequence','청음']] as [Mode,string][]).map(([m,n])=><button className={mode===m?'active':''} onClick={()=>{setMode(m);next()}} key={m}>{n}</button>)}</nav>
- {mode==='identify'&&<><p className="sub">소리를 듣고 음 이름을 말하거나 선택하세요.</p><button className="listen" onClick={play}>▶ 목표음 듣기</button><button className="voice" onClick={voice}>🎙 음성으로 답하기</button><p className="speech-status">{status}</p><div className="options">{N.map((n,i)=><button onClick={()=>choose(i)} key={n}>{n}</button>)}</div><p className="feedback">{answer}</p></>}
- {mode==='sing'&&<><p className="sub">목표음을 듣고 같은 음을 2초 유지하세요.</p><div className="target"><span>목표음</span><strong>{N[target]}</strong></div><button className="listen" onClick={play}>▶ 목표음 듣기</button><button className="voice" onClick={voice}>🎙 음정 측정 시작</button><p className="speech-status">따라 부르기 판정은 다음 단계에서 연결합니다.</p></>}
- {mode==='scale'&&<><p className="sub">스케일을 듣고 종류를 선택하세요.</p><button className="listen" onClick={playScale}>▶ 스케일 듣기</button><div className="options three">{S.map((s,i)=><button onClick={()=>chooseScale(i)} key={s}>{s}</button>)}</div><p className="feedback">{answer}</p></>}
- {mode==='sequence'&&<><p className="sub">4개의 음을 듣고 순서대로 선택하세요.</p><button className="listen" onClick={playSeq}>▶ 무작위 음 듣기</button><div className="sequence-read">{seqAns.length?seqAns.map(x=>N[x]).join(' - '):'입력 대기 중'}</div><div className="options">{N.map((n,i)=><button onClick={()=>seqAns.length<4&&chooseSeq(i)} key={n}>{n}</button>)}</div><p className="feedback">{answer}</p></>}
- <button className="next" onClick={next}>새 문제 ↻</button></section></main>}
-createRoot(document.getElementById('root')!).render(<StrictMode><App/></StrictMode>);
+import { DEFAULTS, makeChunk, type Kind, type Settings } from './gen';
+import { loadAssets, renderChunk, type Assets } from './render';
+
+const KINDS: [Kind, string][] = [['degree', '계이름'], ['interval', '음정'], ['chord', '코드'], ['melody', '선율']];
+const SLIDERS: ['think' | 'rest', string, number, number][] = [['think', '생각할 시간', 1, 10], ['rest', '다음 문제까지 쉬는 시간', 0, 5]];
+
+// ── 재생기. 화면(React)과 따로 살아 있어야 화면이 꺼져도 다음 덩어리로 넘어간다. ──
+type Made = { url: string; marks: number[] };
+const audio = new Audio();
+audio.controls = true;
+let settings = loadSettings();
+let assets: Promise<Assets> | undefined;
+let next: Promise<Made> | undefined; // 미리 구워 둔 다음 덩어리
+let marks: number[] = [];
+let count = 0; // 지금까지 튼 덩어리 수
+let stale = false; // 설정이 바뀌어서 지금 덩어리를 버려야 함
+let ticket = 0;
+let notify = () => {};
+let busy = false;
+let error = '';
+const log: string[] = [];
+
+function loadSettings(): Settings {
+  try {
+    const s = JSON.parse(localStorage.getItem('settings') || '{}');
+    return { kinds: { ...DEFAULTS.kinds, ...s.kinds }, think: s.think ?? DEFAULTS.think, rest: s.rest ?? DEFAULTS.rest };
+  } catch {
+    return DEFAULTS;
+  }
+}
+
+async function make(): Promise<Made> {
+  const a = await (assets ??= loadAssets().catch(e => { assets = undefined; throw e; }));
+  const c = makeChunk(settings, id => a.index[id][1]);
+  return { url: URL.createObjectURL(await renderChunk(c, a)), marks: c.marks };
+}
+const drop = (p?: Promise<Made>) => p?.then(m => URL.revokeObjectURL(m.url), () => {});
+
+/** 다음 덩어리를 튼다. fresh 면 미리 구워 둔 것을 버리고 지금 설정으로 새로 굽는다. */
+async function advance(fresh = false) {
+  const mine = ++ticket;
+  busy = true; error = ''; notify();
+  try {
+    if (fresh) { drop(next); next = undefined; }
+    const m = await (next ?? make());
+    if (mine !== ticket) return; // 기다리는 사이 더 새로운 요청이 들어옴
+    const old = audio.src;
+    audio.src = m.url;
+    marks = m.marks;
+    stale = false;
+    next = make();
+    next.catch(() => {}); // 실패는 다음 advance 에서 다시 만나 화면에 뜬다
+    await audio.play();
+    if (old.startsWith('blob:')) URL.revokeObjectURL(old);
+    count++;
+    log.unshift(`${new Date().toLocaleTimeString('ko-KR', { hour12: false })}  덩어리 ${count} 시작`);
+    log.length = Math.min(log.length, 6);
+    if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: '청음 연습', artist: `덩어리 ${count}` });
+  } catch (e) {
+    next = undefined;
+    if (mine === ticket) error = String(e instanceof Error ? e.message : e);
+  } finally {
+    if (mine === ticket) { busy = false; notify(); }
+  }
+}
+
+function toggle() {
+  if (busy) return;
+  if (!count || stale) advance(true);
+  else if (audio.paused) audio.play();
+  else audio.pause();
+}
+
+/** 앞(+1): 다음 문제로. 뒤(-1): 이 문제 처음으로, 막 시작했으면 앞 문제로. */
+function skip(dir: 1 | -1) {
+  const t = audio.currentTime;
+  if (dir > 0) {
+    const m = marks.find(m => m > t + 0.1);
+    if (m === undefined) advance();
+    else audio.currentTime = m;
+  } else {
+    audio.currentTime = [...marks].reverse().find(m => m < t - 1.5) ?? 0;
+  }
+}
+
+function setSettings(s: Settings) {
+  settings = s;
+  try { localStorage.setItem('settings', JSON.stringify(s)); } catch { /* 저장 못 해도 연습은 된다 */ }
+  stale = true;
+  notify();
+  // 슬라이더를 끄는 동안 매번 굽지 않도록 손을 뗀 뒤 한 번만 갈아탄다
+  clearTimeout(restart);
+  restart = setTimeout(() => { if (count && stale && !audio.paused) advance(true); }, 500);
+}
+let restart: ReturnType<typeof setTimeout> | undefined;
+
+audio.onended = () => advance();
+audio.onplay = audio.onpause = () => notify();
+if ('mediaSession' in navigator) {
+  // 차 핸들·블루투스의 다음 곡/이전 곡 버튼
+  navigator.mediaSession.setActionHandler('nexttrack', () => skip(1));
+  navigator.mediaSession.setActionHandler('previoustrack', () => skip(-1));
+  navigator.mediaSession.setActionHandler('play', () => toggle());
+  navigator.mediaSession.setActionHandler('pause', () => audio.pause());
+}
+
+// ── 화면 ──
+function App() {
+  const [, redraw] = useState(0);
+  useEffect(() => { notify = () => redraw(x => x + 1); return () => { notify = () => {}; }; }, []);
+  const playing = count > 0 && !audio.paused;
+
+  return <main><section className="card">
+    <header><div><p className="eyebrow">EAR TRAINING · HANDS FREE</p><h1>청음 연습</h1></div></header>
+    <p className="sub">틀어 두면 문제 → 생각할 시간 → 정답 순서로 끝없이 나옵니다.</p>
+
+    <button className="play primary" onClick={toggle} disabled={busy}>{busy ? '굽는 중…' : playing ? '⏸ 멈춤' : '▶ 시작'}</button>
+    <div className="pair">
+      <button onClick={() => skip(-1)} disabled={!count}>⏮ 다시 듣기</button>
+      <button onClick={() => skip(1)} disabled={!count}>건너뛰기 ⏭</button>
+    </div>
+    <div ref={el => { el?.append(audio); }} className="bar" />
+    {error && <p className="error">{error}</p>}
+
+    <h2>낼 문제</h2>
+    <div className="options">{KINDS.map(([k, name]) =>
+      <button key={k} className={settings.kinds[k] ? 'on' : ''} aria-pressed={settings.kinds[k]}
+        onClick={() => {
+          const kinds = { ...settings.kinds, [k]: !settings.kinds[k] };
+          if (Object.values(kinds).some(Boolean)) setSettings({ ...settings, kinds }); // 마지막 하나는 못 끈다
+        }}>{name}</button>)}
+    </div>
+    {SLIDERS.map(([key, name, min, max]) => <label key={key} className="slider">
+      <h2>{name} <b>{settings[key]}초</b></h2>
+      <input type="range" min={min} max={max} step={0.5} value={settings[key]}
+        onChange={e => setSettings({ ...settings, [key]: +e.target.value })} />
+    </label>)}
+
+    <p className="hint">핸들의 다음 곡 = 건너뛰기, 이전 곡 = 다시 듣기</p>
+    <ol className="log">{log.map(l => <li key={l}>{l}</li>)}</ol>
+  </section></main>;
+}
+createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>);
