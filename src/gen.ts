@@ -9,13 +9,17 @@ export type Settings = {
   melodyLen: number; // 선율 한 문제의 음 개수
   melodyNote: number; // 선율의 음 하나 길이(초). 작을수록 빠르다
   piano: number; // 목소리 대비 피아노 크기(0–1). 굽는 쪽(render.ts)에서 쓴다
+  back: 'question' | 'answer'; // 이전 버튼: 문제 처음부터 / 정답만 다시. 굽기와 무관, 재생 쪽(main.tsx)에서 쓴다
+  fwd: 'question' | 'round'; // 다음 버튼: 다음 문제 / 다음 조
 };
 export type Ev = { t: number; midi: number; dur: number } | { t: number; voice: string };
-export type Chunk = { events: Ev[]; marks: number[]; duration: number };
+/** marks = 문제 시작, answers = 그 문제의 정답 시작(marks 와 짝), rounds = 조(라운드) 시작. */
+export type Chunk = { events: Ev[]; marks: number[]; answers: number[]; rounds: number[]; duration: number };
 
 export const DEFAULTS: Settings = {
   kinds: { degree: true, interval: true, chord: true, melody: true },
   think: 3, rest: 1.5, perRound: 6, melodyLen: 4, melodyNote: 0.6, piano: 0.5,
+  back: 'question', fwd: 'question',
 };
 
 const SOLFEGE = ['do', 're', 'mi', 'fa', 'sol', 'la', 'ti'];
@@ -34,7 +38,7 @@ const CADENCE = [[-12, 0, 4, 7], [-7, 0, 5, 9], [-5, -1, 2, 7], [-12, 0, 4, 7]];
  */
 export function makeChunk(s: Settings, voiceDur: (id: string) => number, target = 240, rnd = Math.random): Chunk {
   const events: Ev[] = [];
-  const marks: number[] = [];
+  const marks: number[] = [], answers: number[] = [], rounds: number[] = [];
   let t = 0.3;
   const int = (n: number) => Math.floor(rnd() * n);
   const pick = <T,>(a: T[]) => a[int(a.length)];
@@ -47,6 +51,7 @@ export function makeChunk(s: Settings, voiceDur: (id: string) => number, target 
   while (t < target) {
     const kind = pick(kinds);
     const tonic = 48 + int(12);
+    rounds.push(t);
     say(kind);
     t += 0.4;
     if (kind === 'degree' || kind === 'melody') {
@@ -65,6 +70,7 @@ export function makeChunk(s: Settings, voiceDur: (id: string) => number, target 
         const d = int(7);
         const m = tonic + MAJOR[d] + 12 * int(2);
         note(m, 1.2); t += 1.2 + s.think;
+        answers.push(t);
         say(SOLFEGE[d]); t += 0.2;
         note(m, 0.8); t += 1.4;
       } else if (kind === 'interval') {
@@ -75,6 +81,7 @@ export function makeChunk(s: Settings, voiceDur: (id: string) => number, target 
         note(a, 0.8); t += 0.8;
         note(b, 0.8); t += 1.0;
         note(a, 1.4); note(b, 1.4); t += 1.4 + s.think;
+        answers.push(t);
         say('i' + n); t += 0.2;
         note(a, 1); note(b, 1); t += 1.6;
       } else if (kind === 'chord') {
@@ -83,6 +90,7 @@ export function makeChunk(s: Settings, voiceDur: (id: string) => number, target 
         const root = 48 + int(18);
         const ns = CHORDS[id].map(x => root + x);
         ns.forEach(m => note(m, 1.8)); t += 1.8 + s.think;
+        answers.push(t);
         say(id); t += 0.2;
         ns.forEach(m => { note(m, 0.5); t += 0.4; });
         ns.forEach(m => note(m, 1.2)); t += 1.8;
@@ -97,6 +105,7 @@ export function makeChunk(s: Settings, voiceDur: (id: string) => number, target 
         }
         const play = () => ds.forEach(d => { note(tonic + MAJOR[d % 7] + 12 * Math.floor(d / 7), step); t += step; });
         play(); t += s.think + len * step;
+        answers.push(t);
         ds.forEach(d => say(SOLFEGE[d % 7])); t += 0.3;
         play(); t += 0.8;
       }
@@ -104,5 +113,5 @@ export function makeChunk(s: Settings, voiceDur: (id: string) => number, target 
     }
     t += 1;
   }
-  return { events, marks, duration: t };
+  return { events, marks, answers, rounds, duration: t };
 }

@@ -2,12 +2,12 @@
 import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './style.css';
-import { DEFAULTS, makeChunk, type Kind, type Settings } from './gen';
+import { DEFAULTS, makeChunk, type Chunk, type Kind, type Settings } from './gen';
 import { loadAssets, renderChunk, type Assets } from './render';
 
 const KINDS: [Kind, string][] = [['degree', '계이름'], ['interval', '음정'], ['chord', '코드'], ['melody', '선율']];
 // 조절 손잡이. 한 줄 = 슬라이더 하나: [설정 이름, 화면 글자, 최소, 최대, 간격, 값 표시]
-type Num = Exclude<keyof Settings, 'kinds'>;
+type Num = Exclude<keyof Settings, 'kinds' | 'back' | 'fwd'>;
 type Slider = [Num, string, number, number, number, (v: number) => string];
 const sec = (v: number) => `${v}초`;
 const MAIN: Slider[] = [
@@ -20,11 +20,17 @@ const MORE: Slider[] = [
   ['perRound', '한 조에서 낼 문제 수', 2, 12, 1, v => `${v}개`],
   ['piano', '피아노 크기 (목소리 대비)', 0.1, 1, 0.05, v => `${Math.round(v * 100)}%`],
 ];
+// 이전·다음 버튼이 어디로 뛰는가. [설정 이름, 화면 글자, [값, 글자]들]
+const NAV: ['back' | 'fwd', string, [string, string][]][] = [
+  ['back', '이전 버튼 (다시 듣기)', [['question', '문제 처음부터'], ['answer', '정답만 다시']]],
+  ['fwd', '다음 버튼 (건너뛰기)', [['question', '다음 문제'], ['round', '다음 조']]],
+];
 
 // ── 재생기. 화면(React)과 따로 살아 있어야 화면이 꺼져도 다음 덩어리로 넘어간다. ──
 // 재생기를 둘 두고 번갈아 쓴다. 지금 것이 끝나기 직전에 다른 쪽을 먼저 틀어서,
 // "아무것도 재생하지 않는 순간"이 없게 한다. 그 순간이 있으면 화면 꺼진 폰이 탭을 재운다.
-type Made = { url: string; marks: number[] };
+type Nav = Pick<Chunk, 'marks' | 'answers' | 'rounds'>;
+type Made = { url: string; nav: Nav };
 const players = [new Audio(), new Audio()];
 let cur = 0;
 const A = () => players[cur];
@@ -33,7 +39,7 @@ players.forEach((a, i) => { a.controls = true; a.hidden = i !== cur; });
 let settings = loadSettings();
 let assets: Promise<Assets> | undefined;
 let next: Promise<Made> | undefined; // 미리 구워 둔 다음 덩어리
-let marks: number[] = [];
+let nav: Nav = { marks: [], answers: [], rounds: [] };
 let count = 0; // 지금까지 튼 덩어리 수
 let stale = false; // 지금 덩어리를 버리고 새로 구워야 함(설정 변경, 넘기기 실패)
 let ticket = 0;
@@ -70,7 +76,7 @@ async function make(): Promise<Made> {
     const c = makeChunk(settings, id => a.index[id][1]);
     const url = URL.createObjectURL(await renderChunk(c, a, settings.piano));
     diag(`굽기 끝: ${((performance.now() - t0) / 1000).toFixed(1)}초 걸림, 길이 ${clock(c.duration)}`);
-    return { url, marks: c.marks };
+    return { url, nav: c };
   } catch (e) {
     diag(`굽기 실패: ${text(e)}`);
     throw e;
@@ -93,7 +99,7 @@ async function advance(fresh = false) {
     next.catch(() => {}); // 실패는 다음 advance 에서 다시 만나 화면에 뜬다
     await nu.play(); // 새것을 먼저 틀고
     cur = 1 - cur;
-    marks = m.marks;
+    nav = m.nav;
     stale = false;
     count++;
     old.pause(); // 그다음에 앞의 것을 내린다
@@ -119,21 +125,26 @@ function toggle() {
   else A().pause();
 }
 
-/** 앞(+1): 다음 문제로. 뒤(-1): 이 문제 처음으로, 막 시작했으면 앞 문제로. */
+/**
+ * 앞(+1): 다음 문제(또는 다음 조)로. 뒤(-1): 이 문제(또는 정답) 처음으로, 막 시작했으면 그 앞의 것으로.
+ * 어느 쪽인지는 설정 back·fwd 가 고른다.
+ */
 function skip(dir: 1 | -1) {
   const t = A().currentTime;
   if (dir > 0) {
-    const m = marks.find(m => m > t + 0.1);
+    const m = (settings.fwd === 'round' ? nav.rounds : nav.marks).find(m => m > t + 0.1);
     if (m === undefined) advance();
     else A().currentTime = m;
   } else {
-    A().currentTime = [...marks].reverse().find(m => m < t - 1.5) ?? 0;
+    A().currentTime = [...(settings.back === 'answer' ? nav.answers : nav.marks)].reverse().find(m => m < t - 1.5) ?? 0;
   }
 }
 
-function setSettings(s: Settings) {
+/** rebake = false: 소리가 안 바뀌는 설정(버튼 동작)이라 지금 덩어리를 그대로 둔다. */
+function setSettings(s: Settings, rebake = true) {
   settings = s;
   try { localStorage.setItem('settings', JSON.stringify(s)); } catch { /* 저장 못 해도 연습은 된다 */ }
+  if (!rebake) return notify();
   stale = true;
   notify();
   // 슬라이더를 끄는 동안 매번 굽지 않도록 손을 뗀 뒤 한 번만 갈아탄다
@@ -192,9 +203,18 @@ function App() {
         }}>{name}</button>)}
     </div>
     {MAIN.map(slider)}
-    <details><summary>세부 설정</summary>{MORE.map(slider)}</details>
+    <details><summary>세부 설정</summary>
+      {MORE.map(slider)}
+      {NAV.map(([key, name, opts]) => <div key={key}>
+        <h2>{name}</h2>
+        <div className="options pair">{opts.map(([v, label]) =>
+          <button key={v} className={settings[key] === v ? 'on' : ''} aria-pressed={settings[key] === v}
+            onClick={() => setSettings({ ...settings, [key]: v }, false)}>{label}</button>)}
+        </div>
+      </div>)}
+    </details>
 
-    <p className="hint">핸들의 다음 곡 = 건너뛰기, 이전 곡 = 다시 듣기</p>
+    <p className="hint">핸들의 다음 곡 = 건너뛰기, 이전 곡 = 다시 듣기 (어디로 뛸지는 세부 설정에서)</p>
     <h2>기록 (위가 최신)</h2>
     <ol className="log">{log.map((l, i) => <li key={i}>{l}</li>)}</ol>
   </section></main>;
