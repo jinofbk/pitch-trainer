@@ -7,7 +7,7 @@ import { loadAssets, renderChunk, type Assets } from './render';
 
 const KINDS: [Kind, string][] = [['degree', '계이름'], ['interval', '음정'], ['chord', '코드'], ['melody', '선율']];
 // 조절 손잡이. 한 줄 = 슬라이더 하나: [설정 이름, 화면 글자, 최소, 최대, 간격, 값 표시]
-type Num = Exclude<keyof Settings, 'kinds' | 'back' | 'fwd'>;
+type Num = Exclude<keyof Settings, 'kinds' | 'back' | 'fwd' | 'names' | 'chroma'>;
 type Slider = [Num, string, number, number, number, (v: number) => string];
 const sec = (v: number) => `${v}초`;
 const MAIN: Slider[] = [
@@ -20,8 +20,10 @@ const MORE: Slider[] = [
   ['perRound', '한 조에서 낼 문제 수', 2, 12, 1, v => `${v}개`],
   ['piano', '피아노 크기 (목소리 대비)', 0.1, 1, 0.05, v => `${Math.round(v * 100)}%`],
 ];
-// 이전·다음 버튼이 어디로 뛰는가. [설정 이름, 화면 글자, [값, 글자]들]
-const NAV: ['back' | 'fwd', string, [string, string][]][] = [
+// 여럿 중 하나 고르기. [설정 이름, 화면 글자, [값, 글자]들]. back·fwd 는 소리가 안 바뀌므로 다시 굽지 않는다.
+const NAV: ['names' | 'chroma' | 'back' | 'fwd', string, [string, string][]][] = [
+  ['names', '계이름·선율 답 (C D E 는 조 이름을 먼저 말함)', [['solfege', '도 레 미'], ['letter', 'C D E']]],
+  ['chroma', '계이름 문제에 샵·플랫 음 (조 밖의 음)', [['off', '안 냄'], ['sharp', '샵으로'], ['flat', '플랫으로']]],
   ['back', '이전 버튼 (다시 듣기)', [['question', '문제 처음부터'], ['answer', '정답만 다시']]],
   ['fwd', '다음 버튼 (건너뛰기)', [['question', '다음 문제'], ['round', '다음 조']]],
 ];
@@ -207,9 +209,9 @@ function App() {
       {MORE.map(slider)}
       {NAV.map(([key, name, opts]) => <div key={key}>
         <h2>{name}</h2>
-        <div className="options pair">{opts.map(([v, label]) =>
+        <div className={`options ${opts.length === 3 ? 'three' : 'pair'}`}>{opts.map(([v, label]) =>
           <button key={v} className={settings[key] === v ? 'on' : ''} aria-pressed={settings[key] === v}
-            onClick={() => setSettings({ ...settings, [key]: v }, false)}>{label}</button>)}
+            onClick={() => setSettings({ ...settings, [key]: v }, key !== 'back' && key !== 'fwd')}>{label}</button>)}
         </div>
       </div>)}
     </details>

@@ -8,6 +8,8 @@ export type Settings = {
   perRound: number; // 한 라운드(같은 종류, 같은 조)의 문제 수
   melodyLen: number; // 선율 한 문제의 음 개수
   melodyNote: number; // 선율의 음 하나 길이(초). 작을수록 빠르다
+  names: 'solfege' | 'letter'; // 계이름·선율의 답: 도레미(조 안의 자리) / C D E(실제 음 이름, 조를 먼저 말해 준다)
+  chroma: 'off' | 'sharp' | 'flat'; // 계이름 문제에 조 밖의 음도 낸다: 안 냄 / "도 샵"으로 부름 / "레 플랫"으로 부름
   piano: number; // 목소리 대비 피아노 크기(0–1). 굽는 쪽(render.ts)에서 쓴다
   back: 'question' | 'answer'; // 이전 버튼: 문제 처음부터 / 정답만 다시. 굽기와 무관, 재생 쪽(main.tsx)에서 쓴다
   fwd: 'question' | 'round'; // 다음 버튼: 다음 문제 / 다음 조
@@ -18,12 +20,22 @@ export type Chunk = { events: Ev[]; marks: number[]; answers: number[]; rounds: 
 
 export const DEFAULTS: Settings = {
   kinds: { degree: true, interval: true, chord: true, melody: true },
-  think: 3, rest: 1.5, perRound: 6, melodyLen: 4, melodyNote: 0.6, piano: 0.5,
+  think: 3, rest: 1.5, perRound: 6, melodyLen: 4, melodyNote: 0.6, names: 'solfege', chroma: 'off', piano: 0.5,
   back: 'question', fwd: 'question',
 };
 
 const SOLFEGE = ['do', 're', 'mi', 'fa', 'sol', 'la', 'ti'];
 const MAJOR = [0, 2, 4, 5, 7, 9, 11];
+const LETTERS = ['c', 'd', 'e', 'f', 'g', 'a', 'b'];
+// 으뜸음(반음 0–11)이 어느 글자인가: C D♭ D E♭ E F F♯ G A♭ A B♭ B
+const TONIC_LETTER = [0, 1, 1, 2, 2, 3, 3, 4, 5, 5, 6, 6];
+
+/** 으뜸음이 pc(0 = C)인 장조의 d 번째 음(0 = 으뜸음)을 낱말로. 예: spell(7, 6) = ['f', 'sharp'] */
+export function spell(pc: number, d: number): string[] {
+  const l = (TONIC_LETTER[pc] + d) % 7;
+  const acc = ((pc + MAJOR[d] - MAJOR[l] + 18) % 12) - 6;
+  return acc ? [LETTERS[l], acc > 0 ? 'sharp' : 'flat'] : [LETTERS[l]];
+}
 const CHORDS: Record<string, number[]> = {
   maj: [0, 4, 7], min: [0, 3, 7], dim: [0, 3, 6], aug: [0, 4, 8],
   dom7: [0, 4, 7, 10], maj7: [0, 4, 7, 11], min7: [0, 3, 7, 10],
@@ -51,8 +63,21 @@ export function makeChunk(s: Settings, voiceDur: (id: string) => number, target 
   while (t < target) {
     const kind = pick(kinds);
     const tonic = 48 + int(12);
+    const letter = s.names === 'letter';
+    // d = 음계 안 자리(0 = 도, 7 = 높은 도)
+    const name = (d: number) => (letter ? spell(tonic % 12, d % 7) : [SOLFEGE[d % 7]]).forEach(say);
     rounds.push(t);
     say(kind);
+    // 조 밖의 음(semi = 으뜸음에서 잰 반음 수). 도레미: 아래 음 + 샵 / 위 음 + 플랫.
+    // ponytail: C D E 에서는 조와 상관없이 건반 이름(C# 또는 Db)으로 부른다. 조에 맞는 철자(겹올림 등)가 필요해지면 spell 을 넓힌다.
+    const outside = (semi: number) => {
+      const up = s.chroma === 'sharp' ? 1 : -1, acc = up > 0 ? 'sharp' : 'flat';
+      const pc = (tonic + semi) % 12;
+      if (!letter) { say(SOLFEGE[MAJOR.indexOf(semi - up)]); say(acc); }
+      else if (MAJOR.includes(pc)) say(LETTERS[MAJOR.indexOf(pc)]);
+      else { say(LETTERS[MAJOR.indexOf(pc - up)]); say(acc); }
+    };
+    if (letter && (kind === 'degree' || kind === 'melody')) { t += 0.3; name(0); say('maj'); } // "지 메이저"
     t += 0.4;
     if (kind === 'degree' || kind === 'melody') {
       CADENCE.forEach((ch, i) => {
@@ -67,11 +92,13 @@ export function makeChunk(s: Settings, voiceDur: (id: string) => number, target 
       marks.push(t);
       if (kind === 'degree') {
         // 음 하나 → 생각 → "솔" → 같은 음 한 번 더
-        const d = int(7);
-        const m = tonic + MAJOR[d] + 12 * int(2);
+        const semi = s.chroma === 'off' ? MAJOR[int(7)] : int(12);
+        const d = MAJOR.indexOf(semi); // -1 = 조 밖의 음
+        const m = tonic + semi + 12 * int(2);
         note(m, 1.2); t += 1.2 + s.think;
         answers.push(t);
-        say(SOLFEGE[d]); t += 0.2;
+        if (d < 0) outside(semi); else name(d);
+        t += 0.2;
         note(m, 0.8); t += 1.4;
       } else if (kind === 'interval') {
         // 따로따로 → 동시에 → 생각 → "장삼도" → 동시에 한 번 더
@@ -106,7 +133,7 @@ export function makeChunk(s: Settings, voiceDur: (id: string) => number, target 
         const play = () => ds.forEach(d => { note(tonic + MAJOR[d % 7] + 12 * Math.floor(d / 7), step); t += step; });
         play(); t += s.think + len * step;
         answers.push(t);
-        ds.forEach(d => say(SOLFEGE[d % 7])); t += 0.3;
+        ds.forEach(name); t += 0.3;
         play(); t += 0.8;
       }
       t += s.rest;
