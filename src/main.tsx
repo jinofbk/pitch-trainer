@@ -42,7 +42,7 @@ type Made = { url: string; nav: Nav };
 const players = [new Audio(), new Audio()];
 let cur = 0;
 const A = () => players[cur];
-players.forEach((a, i) => { a.controls = true; a.hidden = i !== cur; });
+players.forEach((a, i) => { a.hidden = i !== cur; });
 
 let settings = loadSettings();
 let assets: Promise<Assets> | undefined;
@@ -51,6 +51,7 @@ let nav: Nav = { marks: [], answers: [], rounds: [] };
 let count = 0; // 지금까지 튼 덩어리 수
 let stale = false; // 지금 덩어리를 버리고 새로 구워야 함(설정 변경, 넘기기 실패)
 let ticket = 0;
+let cancelUpTo = 0; // 이 번호보다 작은 advance 는 사용자가 멈춰서 취소된 것(그냥 밀려난 것과 구분)
 let notify = () => {};
 let busy = false;
 let error = '';
@@ -131,13 +132,18 @@ async function advance(fresh = false) {
   let m: Made | undefined;
   try {
     if (fresh) { drop(next); next = undefined; }
-    m = await (next ?? make());
-    if (mine !== ticket) return; // 기다리는 사이 더 새로운 요청이 들어옴
+    const p = next ?? make();
+    m = await p;
+    if (mine !== ticket) { // 기다리는 사이 더 새로운 요청이 들어옴, 또는 멈춤이 들어와 취소됨
+      if (p !== next) URL.revokeObjectURL(m.url); // 다음 요청이 같은 덩어리를 쓸 수 있으면 남겨 둔다
+      return;
+    }
     const old = A(), nu = players[1 - cur];
     nu.src = m.url;
     next = make();
     next.catch(() => {}); // 실패는 다음 advance 에서 다시 만나 화면에 뜬다
     await nu.play(); // 새것을 먼저 틀고
+    if (mine < cancelUpTo) { nu.pause(); URL.revokeObjectURL(m.url); return; } // 트는 사이 멈춤이 들어옴
     cur = 1 - cur;
     nav = m.nav;
     stale = false;
@@ -158,11 +164,22 @@ async function advance(fresh = false) {
   }
 }
 
+/** 만드는 중에 멈춤이 들어오면 그 advance 를 취소한다. 안 그러면 다 만든 뒤 저절로 재생된다. 다음 ▶ 는 새로 만든다. */
+function cancel() {
+  if (!busy) return;
+  cancelUpTo = ++ticket;
+  busy = false; stale = true;
+  drop(next); next = undefined;
+  notify();
+}
+const sounding = () => count > 0 && !A().paused;
+function stop() { A().pause(); cancel(); }
+
 function toggle() {
-  if (busy) return;
-  if (!count || stale) advance(true);
-  else if (A().paused) A().play();
-  else A().pause();
+  if (sounding()) stop(); // 만드는 중이라도 소리가 나면 멈출 수 있다
+  else if (busy) return;
+  else if (!count || stale) advance(true);
+  else A().play();
 }
 
 /**
@@ -170,14 +187,17 @@ function toggle() {
  * 어느 쪽인지는 설정 back·fwd 가 고른다.
  */
 function skip(dir: 1 | -1) {
+  if (busy && A().paused) return; // 소리 없이 준비 중: 옛 덩어리를 다시 틀지 않게 기다린다
+  if (A().paused && (stale || !count)) return advance(true); // 멈춰 있고 옛 덩어리면(또는 아직 없으면) 새로 만들어 시작
   const t = A().currentTime;
   if (dir > 0) {
     const m = (settings.fwd === 'round' ? nav.rounds : nav.marks).find(m => m > t + 0.1);
-    if (m === undefined) advance();
-    else A().currentTime = m;
+    if (m === undefined) return advance();
+    A().currentTime = m;
   } else {
     A().currentTime = [...(settings.back === 'answer' ? nav.answers : nav.marks)].reverse().find(m => m < t - 1.5) ?? 0;
   }
+  if (A().paused) A().play(); // 멈춘 채로 누르면 옮긴 자리에서 재생도 시작
 }
 
 /** rebake = false: 소리가 안 바뀌는 설정(버튼 동작)이라 지금 덩어리를 그대로 둔다. */
@@ -194,7 +214,8 @@ function setSettings(s: Settings, rebake = true) {
 
 players.forEach(a => {
   a.onplay = () => notify();
-  a.onpause = () => { if (a === A() && !a.ended) diag(`멈춤: ${clock(a.currentTime)} 지점`); notify(); };
+  // advance 가 부르는 old.pause()(cur 이 이미 바뀐 뒤)와 곡 끝의 pause 는 a === A() 가 아니거나 ended 라서 걸러진다
+  a.onpause = () => { if (a === A() && !a.ended) { diag(`멈춤: ${clock(a.currentTime)} 지점`); cancel(); } notify(); };
   a.ontimeupdate = () => { if (a === A() && !busy && a.duration - a.currentTime < HANDOFF) advance(); };
   a.onended = () => { if (a === A()) { diag('끝까지 감: 다음 것을 미리 못 틀었음'); if (!busy) advance(); } };
 });
@@ -206,7 +227,7 @@ if ('mediaSession' in navigator) {
   navigator.mediaSession.setActionHandler('nexttrack', () => skip(1));
   navigator.mediaSession.setActionHandler('previoustrack', () => skip(-1));
   navigator.mediaSession.setActionHandler('play', () => toggle());
-  navigator.mediaSession.setActionHandler('pause', () => A().pause());
+  navigator.mediaSession.setActionHandler('pause', () => stop());
 }
 diag('페이지 열림');
 
@@ -229,17 +250,22 @@ function App() {
   const [, redraw] = useState(0);
   // 붙자마자 한 번 그린다: 그 전에 끝난 일(저장된 곡 수 읽기)의 알림은 놓쳤으므로
   useEffect(() => { notify = () => redraw(x => x + 1); notify(); return () => { notify = () => {}; }; }, []);
-  const playing = count > 0 && !A().paused;
+  const playing = sounding();
 
-  return <main><section className="card">
-    <header><div><p className="eyebrow">EAR TRAINING · HANDS FREE</p><h1>청음 연습</h1></div></header>
-    <p className="sub">틀어 두면 문제 → 생각할 시간 → 정답 순서로 끝없이 나옵니다.</p>
+  return <main>
+    <a className="back" href="/">← 김성진</a>
+    <h1>청음 연습</h1>
+    <p className="sub">소리로 문제를 내고, 잠시 뒤 목소리로 정답을 말해 줍니다. 속으로 맞혀 보세요.</p>
 
-    <button className="play primary" onClick={toggle} disabled={busy}>{busy ? '굽는 중…' : playing ? '⏸ 멈춤' : '▶ 시작'}</button>
-    <div className="pair">
-      <button onClick={() => skip(-1)} disabled={!count}>⏮ 다시 듣기</button>
-      <button onClick={() => skip(1)} disabled={!count}>건너뛰기 ⏭</button>
+    <div className="deck">
+      <button className={`play ${playing ? 'playing' : 'primary'}`} onClick={toggle} disabled={busy && !playing}>
+        {playing ? '⏸ 멈추기' : busy ? '준비 중…' : count && !stale ? '▶ 계속' : '▶ 시작'}</button>
+      <div className="pair">
+        <button onClick={() => skip(-1)} disabled={!count || (busy && !playing)}>⏮ 다시 듣기</button>
+        <button onClick={() => skip(1)} disabled={!count || (busy && !playing)}>건너뛰기 ⏭</button>
+      </div>
     </div>
+    <p className="hint keys">차나 이어폰의 이전 곡·다음 곡 버튼으로도 됩니다.</p>
     <div ref={el => { if (el && !el.childElementCount) el.append(...players); }} className="bar" />
     {error && <p className="error">{error}</p>}
 
@@ -270,9 +296,9 @@ function App() {
       {NAV.map(choice)}
     </details>
 
-    <p className="hint">핸들의 다음 곡 = 건너뛰기, 이전 곡 = 다시 듣기 (어디로 뛸지는 세부 설정에서)</p>
-    <h2>기록 (위가 최신)</h2>
-    <ol className="log">{log.map((l, i) => <li key={i}>{l}</li>)}</ol>
-  </section></main>;
+    <details><summary>문제가 생겼을 때 보는 기록</summary>
+      <ol className="log">{log.map((l, i) => <li key={i}>{l}</li>)}</ol>
+    </details>
+  </main>;
 }
 createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>);
