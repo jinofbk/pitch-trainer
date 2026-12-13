@@ -8,15 +8,13 @@
   --try:#ffd84a;--danger:#ff9486;
   --press:0 -1px 1px rgba(0,0,0,.95),0 1px 0 rgba(255,255,255,.09);
   --serif:"Noto Serif KR","Nanum Myeongjo","Batang",serif;
-  --body:"IBM Plex Sans KR","Malgun Gothic","Apple SD Gothic Neo",sans-serif;
-  --mono:"IBM Plex Mono","D2Coding",Consolas,monospace;
-  background:var(--paper);
+  --body:"IBM Plex Sans KR","Malgun Gothic","Apple SD Gothic Neo",sans-serif;  background:var(--paper);
 }
 *{box-sizing:border-box}
 body{margin:0;color:var(--ink);font:14px/1.6 var(--body);word-break:keep-all}
 main{max-width:480px;margin:0 auto;padding:32px 24px 40px}
 :focus-visible{outline:2px solid var(--ink);outline-offset:2px}
-.back{display:inline-flex;align-items:center;min-height:44px;font:13px var(--mono);color:var(--dim);text-decoration:none}
+.back{display:inline-flex;align-items:center;min-height:44px;font-size:13px;color:var(--dim);text-decoration:none}
 .back:hover{color:var(--ink)}
 h1{margin:8px 0 12px;font:900 36px/1.2 var(--serif);letter-spacing:.3em;text-shadow:var(--press)}
 h2{margin:24px 0 8px;font-size:13px;font-weight:500;color:var(--soft)}
@@ -56,7 +54,7 @@ details{margin-top:24px;border-block:1px solid var(--edge);padding-bottom:12px}
 details+details{margin-top:0;border-top:0}
 details:not([open]){padding-bottom:0}
 summary{min-height:56px;display:flex;align-items:center;justify-content:space-between;font-size:16px;font-weight:500;cursor:pointer}
-summary::after{content:"+";font:16px var(--mono);color:var(--dim)}
+summary::after{content:"+";font-weight:400;color:var(--dim)}
 details[open] summary::after{content:"−"}
 details .slider:first-of-type h2{margin-top:8px}
 .error{margin:12px 0 0;color:var(--danger);font-weight:500}
