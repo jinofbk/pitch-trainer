@@ -1,6 +1,6 @@
 // 문제 만들기. 소리는 내지 않고 "언제 무슨 음, 언제 무슨 말"의 목록만 만든다.
 
-export type Kind = 'degree' | 'interval' | 'chord' | 'melody';
+export type Kind = 'degree' | 'interval' | 'chord' | 'melody' | 'eq';
 export type Settings = {
   kinds: Record<Kind, boolean>;
   think: number; // 문제를 듣고 답을 떠올릴 시간(초)
@@ -10,17 +10,25 @@ export type Settings = {
   melodyNote: number; // 선율의 음 하나 길이(초). 작을수록 빠르다
   names: 'solfege' | 'letter'; // 계이름·선율의 답: 도레미(조 안의 자리) / C D E(실제 음 이름, 조를 먼저 말해 준다)
   chroma: 'off' | 'sharp' | 'flat'; // 계이름 문제에 조 밖의 음도 낸다: 안 냄 / "도 샵"으로 부름 / "레 플랫"으로 부름
-  piano: number; // 목소리 대비 피아노 크기(0–1). 굽는 쪽(render.ts)에서 쓴다
+  piano: number; // 목소리 대비 피아노·EQ 소리 크기(0–1). 굽는 쪽(render.ts)에서 쓴다
+  eqDb: number; // EQ 문제에서 올리거나 내리는 양(dB). 작을수록 어렵다
+  eqLow: 'on' | 'off'; // EQ 문제에 100Hz 를 내는가(폰 스피커·주행 중엔 듣기 어렵다)
+  eqSrc: 'music' | 'noise'; // EQ 문제의 소리: 고른 음악 / 핑크 노이즈. 재생 쪽(main.tsx)에서 쓴다
   back: 'question' | 'answer'; // 이전 버튼: 문제 처음부터 / 정답만 다시. 굽기와 무관, 재생 쪽(main.tsx)에서 쓴다
   fwd: 'question' | 'round'; // 다음 버튼: 다음 문제 / 다음 조
 };
-export type Ev = { t: number; midi: number; dur: number } | { t: number; voice: string };
+/** clip = 음악의 어느 구간인가(0–1, 쓸 만한 구간 목록 안의 위치). hz 를 db 만큼 올리거나 내린다(0 = 원본). */
+export type Clip = { t: number; clip: number; dur: number; hz: number; db: number };
+export type Ev = { t: number; midi: number; dur: number } | { t: number; voice: string } | Clip;
+export const EQ_HZ = [100, 400, 2000, 6000]; // 바꾸면 tools/make_assets.py 의 hz 낱말도 바꾼다
+export const EQ_LEN = 5; // EQ 문제에서 한 번에 들려주는 길이(초)
 /** marks = 문제 시작, answers = 그 문제의 정답 시작(marks 와 짝), rounds = 조(라운드) 시작. */
 export type Chunk = { events: Ev[]; marks: number[]; answers: number[]; rounds: number[]; duration: number };
 
 export const DEFAULTS: Settings = {
-  kinds: { degree: true, interval: true, chord: true, melody: true },
+  kinds: { degree: true, interval: true, chord: true, melody: true, eq: false },
   think: 3, rest: 1.5, perRound: 6, melodyLen: 4, melodyNote: 0.6, names: 'solfege', chroma: 'off', piano: 0.5,
+  eqDb: 9, eqLow: 'on', eqSrc: 'music',
   back: 'question', fwd: 'question',
 };
 
@@ -121,6 +129,15 @@ export function makeChunk(s: Settings, voiceDur: (id: string) => number, target 
         say(id); t += 0.2;
         ns.forEach(m => { note(m, 0.5); t += 0.4; });
         ns.forEach(m => note(m, 1.2)); t += 1.8;
+      } else if (kind === 'eq') {
+        // 원본 → EQ 건 소리 → 생각 → "사백 헤르츠 강함" → 같은 구간 앞부분을 원본, EQ 순으로 한 번 더
+        const at = rnd(), hz = pick(s.eqLow === 'on' ? EQ_HZ : EQ_HZ.slice(1));
+        const db = rnd() < 0.5 ? s.eqDb : -s.eqDb;
+        const ab = (dur: number) => [0, db].forEach(g => { events.push({ t, clip: at, dur, hz, db: g }); t += dur + 0.4; });
+        ab(EQ_LEN); t += s.think;
+        answers.push(t);
+        say('hz' + hz); t += 0.3; say(db > 0 ? 'boost' : 'cut'); t += 1.2; // 답을 새길 틈
+        ab(3);
       } else {
         // 선율 → 따라 부를 시간 → "미 파 솔" → 선율 한 번 더. 숫자는 음계 안 자리(0 = 도, 7 = 높은 도).
         const len = s.melodyLen, step = s.melodyNote;

@@ -3,11 +3,13 @@ import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './style.css';
 import { DEFAULTS, makeChunk, type Chunk, type Kind, type Settings } from './gen';
-import { loadAssets, renderChunk, type Assets } from './render';
+import { loadAssets, renderChunk, type Assets, type Source } from './render';
+import { pickSongs, pinkNoise, randomSong, songCount } from './songs';
 
-const KINDS: [Kind, string][] = [['degree', '계이름'], ['interval', '음정'], ['chord', '코드'], ['melody', '선율']];
+const KINDS: [Kind, string][] = [['degree', '계이름'], ['interval', '음정'], ['chord', '코드'], ['melody', '선율'], ['eq', 'EQ']];
 // 조절 손잡이. 한 줄 = 슬라이더 하나: [설정 이름, 화면 글자, 최소, 최대, 간격, 값 표시]
-type Num = Exclude<keyof Settings, 'kinds' | 'back' | 'fwd' | 'names' | 'chroma'>;
+type Pick1 = 'back' | 'fwd' | 'names' | 'chroma' | 'eqLow' | 'eqSrc';
+type Num = Exclude<keyof Settings, 'kinds' | Pick1>;
 type Slider = [Num, string, number, number, number, (v: number) => string];
 const sec = (v: number) => `${v}초`;
 const MAIN: Slider[] = [
@@ -18,10 +20,14 @@ const MORE: Slider[] = [
   ['melodyNote', '선율 음 하나 길이 (짧을수록 빠름)', 0.25, 1.2, 0.05, sec],
   ['melodyLen', '선율 음 개수', 2, 8, 1, v => `${v}개`],
   ['perRound', '한 조에서 낼 문제 수', 2, 12, 1, v => `${v}개`],
-  ['piano', '피아노 크기 (목소리 대비)', 0.1, 1, 0.05, v => `${Math.round(v * 100)}%`],
+  ['piano', '피아노·EQ 소리 크기 (목소리 대비)', 0.1, 1, 0.05, v => `${Math.round(v * 100)}%`],
 ];
+const EQ_DB: Slider = ['eqDb', '올리거나 내리는 양 (작을수록 어려움)', 3, 12, 1, v => `${v}dB`];
 // 여럿 중 하나 고르기. [설정 이름, 화면 글자, [값, 글자]들]. back·fwd 는 소리가 안 바뀌므로 다시 굽지 않는다.
-const NAV: ['names' | 'chroma' | 'back' | 'fwd', string, [string, string][]][] = [
+type Choice = [Pick1, string, [string, string][]];
+const EQ_SRC: Choice = ['eqSrc', 'EQ 문제에 쓸 소리', [['music', '내 음악'], ['noise', '핑크 노이즈']]];
+const EQ_LOW: Choice = ['eqLow', '100Hz 문제 (폰 스피커·주행 중엔 잘 안 들림)', [['on', '냄'], ['off', '안 냄']]];
+const NAV: Choice[] = [
   ['names', '계이름·선율 답 (C D E 는 조 이름을 먼저 말함)', [['solfege', '도 레 미'], ['letter', 'C D E']]],
   ['chroma', '계이름 문제에 샵·플랫 음 (조 밖의 음)', [['off', '안 냄'], ['sharp', '샵으로'], ['flat', '플랫으로']]],
   ['back', '이전 버튼 (다시 듣기)', [['question', '문제 처음부터'], ['answer', '정답만 다시']]],
@@ -71,12 +77,44 @@ function loadSettings(): Settings {
   }
 }
 
+let songs = 0; // 저장된 곡 수
+let picking = false, songMsg = '';
+songCount().then(n => { songs = n; notify(); }, e => diag(`곡 목록 읽기 실패: ${text(e)}`));
+
+async function pick(files: File[]) {
+  if (!files.length) return;
+  picking = true; songMsg = ''; notify();
+  try {
+    const r = await pickSongs(files);
+    songMsg = r.bad.length ? `못 쓴 파일: ${r.bad.join(', ')}` : '';
+    if (r.bad.length < files.length) setSettings({ ...settings, eqSrc: 'music' });
+  } catch (e) {
+    songMsg = `저장 실패: ${text(e)}`;
+  }
+  songs = await songCount().catch(() => 0);
+  picking = false; notify();
+}
+
+/** EQ 문제의 소리. 곡이 없거나 못 읽어도 운전 중에 멈추지 않게 노이즈로 대신하고 기록에 남긴다. */
+async function eqSource(): Promise<Source> {
+  if (settings.eqSrc === 'noise') return pinkNoise();
+  try {
+    const s = await randomSong();
+    if (s) return s;
+    diag('고른 곡이 없어서 핑크 노이즈로 냄');
+  } catch (e) {
+    diag(`곡을 못 읽어서 핑크 노이즈로 냄: ${text(e)}`);
+  }
+  return pinkNoise();
+}
+
 async function make(): Promise<Made> {
   const t0 = performance.now();
   try {
     const a = await (assets ??= loadAssets().catch(e => { assets = undefined; throw e; }));
     const c = makeChunk(settings, id => a.index[id][1]);
-    const url = URL.createObjectURL(await renderChunk(c, a, settings.piano));
+    const source = c.events.some(e => 'clip' in e) ? await eqSource() : undefined;
+    const url = URL.createObjectURL(await renderChunk(c, a, settings.piano, source));
     diag(`굽기 끝: ${((performance.now() - t0) / 1000).toFixed(1)}초 걸림, 길이 ${clock(c.duration)}`);
     return { url, nav: c };
   } catch (e) {
@@ -179,9 +217,18 @@ const slider = ([key, name, min, max, step, show]: Slider) => <label key={key} c
     onChange={e => setSettings({ ...settings, [key]: +e.target.value })} />
 </label>;
 
+const choice = ([key, name, opts]: Choice) => <div key={key}>
+  <h2>{name}</h2>
+  <div className={`options ${opts.length === 3 ? 'three' : 'pair'}`}>{opts.map(([v, label]) =>
+    <button key={v} className={settings[key] === v ? 'on' : ''} aria-pressed={settings[key] === v}
+      onClick={() => setSettings({ ...settings, [key]: v }, key !== 'back' && key !== 'fwd')}>{label}</button>)}
+  </div>
+</div>;
+
 function App() {
   const [, redraw] = useState(0);
-  useEffect(() => { notify = () => redraw(x => x + 1); return () => { notify = () => {}; }; }, []);
+  // 붙자마자 한 번 그린다: 그 전에 끝난 일(저장된 곡 수 읽기)의 알림은 놓쳤으므로
+  useEffect(() => { notify = () => redraw(x => x + 1); notify(); return () => { notify = () => {}; }; }, []);
   const playing = count > 0 && !A().paused;
 
   return <main><section className="card">
@@ -197,23 +244,30 @@ function App() {
     {error && <p className="error">{error}</p>}
 
     <h2>낼 문제</h2>
-    <div className="options">{KINDS.map(([k, name]) =>
+    <div className="options five">{KINDS.map(([k, name]) =>
       <button key={k} className={settings.kinds[k] ? 'on' : ''} aria-pressed={settings.kinds[k]}
         onClick={() => {
           const kinds = { ...settings.kinds, [k]: !settings.kinds[k] };
           if (Object.values(kinds).some(Boolean)) setSettings({ ...settings, kinds }); // 마지막 하나는 못 끈다
         }}>{name}</button>)}
     </div>
+    {settings.kinds.eq && <>
+      {choice(EQ_SRC)}
+      {settings.eqSrc === 'music' && <>
+        <button className="songs" disabled={picking} onClick={e => (e.currentTarget.nextElementSibling as HTMLInputElement).click()}>
+          {picking ? '곡 살펴보는 중…' : songs ? `음악 바꾸기 (지금 ${songs}곡)` : '음악 고르기'}</button>
+        <input type="file" accept="audio/*" multiple hidden
+          onChange={e => { pick([...e.target.files!]); e.target.value = ''; }} />
+        <p className="hint">{songs ? '새로 고르면 지금 목록이 통째로 바뀝니다.' : '고르기 전에는 핑크 노이즈로 냅니다.'} 음악은 이 브라우저 안에만 저장됩니다.</p>
+        {songMsg && <p className="error">{songMsg}</p>}
+      </>}
+      {slider(EQ_DB)}
+      {choice(EQ_LOW)}
+    </>}
     {MAIN.map(slider)}
     <details><summary>세부 설정</summary>
       {MORE.map(slider)}
-      {NAV.map(([key, name, opts]) => <div key={key}>
-        <h2>{name}</h2>
-        <div className={`options ${opts.length === 3 ? 'three' : 'pair'}`}>{opts.map(([v, label]) =>
-          <button key={v} className={settings[key] === v ? 'on' : ''} aria-pressed={settings[key] === v}
-            onClick={() => setSettings({ ...settings, [key]: v }, key !== 'back' && key !== 'fwd')}>{label}</button>)}
-        </div>
-      </div>)}
+      {NAV.map(choice)}
     </details>
 
     <p className="hint">핸들의 다음 곡 = 건너뛰기, 이전 곡 = 다시 듣기 (어디로 뛸지는 세부 설정에서)</p>

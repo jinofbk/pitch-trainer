@@ -6,11 +6,11 @@ import { makeChunk, spell, type Kind, type Settings } from './gen.ts';
 const index: Record<string, [number, number]> = JSON.parse(readFileSync('public/voice.json', 'utf8'));
 const LO = 36, HI = 84, SLOT = 3; // tools/make_assets.py 와 같은 값
 
-for (const only of ['degree', 'interval', 'chord', 'melody', 'all'] as const) {
-  const kinds = Object.fromEntries(['degree', 'interval', 'chord', 'melody'].map(k => [k, only === 'all' || only === k])) as Record<Kind, boolean>;
+for (const only of ['degree', 'interval', 'chord', 'melody', 'eq', 'all'] as const) {
+  const kinds = Object.fromEntries(['degree', 'interval', 'chord', 'melody', 'eq'].map(k => [k, only === 'all' || only === k])) as Record<Kind, boolean>;
   for (let run = 0; run < 200; run++) {
     // 슬라이더 양 끝을 골고루 섞는다
-    const s: Settings = { kinds, think: 1 + (run % 10), rest: run % 6, perRound: 2 + (run % 11), melodyLen: 2 + (run % 7), melodyNote: 0.25 + (run % 5) * 0.2375, names: run % 2 ? 'letter' : 'solfege', chroma: (['off', 'sharp', 'flat'] as const)[run % 3], piano: 0.5, back: 'question', fwd: 'question' };
+    const s: Settings = { kinds, think: 1 + (run % 10), rest: run % 6, perRound: 2 + (run % 11), melodyLen: 2 + (run % 7), melodyNote: 0.25 + (run % 5) * 0.2375, names: run % 2 ? 'letter' : 'solfege', chroma: (['off', 'sharp', 'flat'] as const)[run % 3], piano: 0.5, eqDb: 3 + (run % 10), eqLow: run % 2 ? 'on' : 'off', eqSrc: 'noise', back: 'question', fwd: 'question' };
     const c = makeChunk(s, id => {
       assert.ok(index[id], `${only}: 음성에 없는 낱말 ${id}`);
       return index[id][1];
@@ -26,6 +26,17 @@ for (const only of ['degree', 'interval', 'chord', 'melody', 'all'] as const) {
       const ok = { sharp: s.chroma === 'sharp' ? 'do re fa sol la' : '', flat: s.chroma === 'flat' ? 're mi sol la ti' : '' };
       v.forEach((w, i) => {
         if (w === 'sharp' || w === 'flat') assert.ok(ok[w].split(' ').includes(v[i - 1]), `${s.chroma}: ${v[i - 1]} ${w}`);
+      });
+    }
+    // EQ: 한 문제 = 원본, EQ, 말 둘, 원본, EQ. 말한 답이 실제로 건 EQ 와 같고, 네 번 다 같은 구간이어야 한다
+    if (only === 'eq') {
+      c.marks.forEach((m, i) => {
+        const ev = c.events.filter(e => e.t >= m && e.t < (c.marks[i + 1] ?? c.duration));
+        const clips = ev.flatMap(e => ('clip' in e ? [e] : [])), [, b] = clips;
+        assert.deepEqual(clips.map(e => e.db), [0, b.db, 0, b.db]);
+        assert.ok(clips.every(e => e.clip === b.clip && e.hz === b.hz) && Math.abs(b.db) === s.eqDb, 'eq: 구간이나 양이 다름');
+        assert.deepEqual(ev.flatMap(e => ('voice' in e ? [e.voice] : [])).slice(0, 2), ['hz' + b.hz, b.db > 0 ? 'boost' : 'cut']);
+        assert.ok(s.eqLow === 'on' || b.hz !== 100, 'eq: 껐는데 100Hz 가 나옴');
       });
     }
     for (const e of c.events) {

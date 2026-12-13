@@ -8,6 +8,10 @@ button:disabled{opacity:.5;cursor:default;transform:none}
 .options{min-height:0}
 .options button{min-height:56px}
 .options button.on{background:#3264d8;color:#fff}
+.options.five{grid-template-columns:repeat(5,1fr);gap:5px}
+.options.five button{padding:13px 2px}
+.songs{width:100%;min-height:56px;margin-top:9px}
+.songs~.hint{margin-top:9px}
 .slider{display:block}
 .slider h2{display:flex;justify-content:space-between}
 .slider b{color:#3264d8}
