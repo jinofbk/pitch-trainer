@@ -1,0 +1,21 @@
+{
+  "name": "청음 연습",
+  "scene": "폰을 거치대에 두고 운전하면서 틀어 둔다. 핸들의 이전 곡·다음 곡 버튼으로도 조작한다. 혼자 쓰지만 홈피 링크로 다른 사람도 들어온다.",
+  "ref": ["https://jinofbk.com/", "https://jinofbk.com/lab/", "https://jinofbk.com/portfolio-demo/"],
+  "code": ["src/main.tsx", "src/style.css", "src/gen.ts", "README.md"],
+  "pages": [
+    {
+      "name": "청음연습",
+      "url": "https://jinofbk.com/pitch-trainer/",
+      "dist": "dist",
+      "states": [
+        { "name": "재생중", "do": "document.querySelector('.play').click()", "wait": 6000, "expect": "document.querySelector('.play').textContent.includes('멈추기')" },
+        { "name": "EQ와세부설정", "do": "[...document.querySelectorAll('.five button')].find(b=>b.textContent==='EQ').click();document.querySelectorAll('details').forEach(d=>d.open=true)", "expect": "!!document.querySelector('.songs') && document.querySelectorAll('details[open]').length===2" }
+      ]
+    }
+  ],
+  "skip": [
+    { "sel": "h1", "kinds": ["글자 크기", "굵기", "글자 꾸미기"], "why": "홈피와 같은 명조 제목" },
+    { "sel": ".play", "kinds": ["글자 크기"], "why": "운전 중에 흘끗 보고 누르는 단추라 크게" }
+  ]
+}
